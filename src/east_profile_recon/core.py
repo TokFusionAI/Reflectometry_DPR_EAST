@@ -13,7 +13,7 @@ from .config import (
     ENDPOINT_CONSECUTIVE_BELOW,
     ENDPOINT_CUSUM_H,
     ENDPOINT_CUSUM_K,
-    ENDPOINT_SNR_CONTRAST_RATIO,
+    ENDPOINT_SNR_THRESHOLD,
     FFTPOINT,
     FREQ_OFFSET,
     FS,
@@ -312,7 +312,7 @@ def find_fb_batch(f, P, filters):
     fb = (f.unsqueeze(0).unsqueeze(0) * P_final).sum(dim=2) / sum_P_safe
     diff = f.unsqueeze(0).unsqueeze(0) - fb.unsqueeze(2)
     var_num = (diff ** 2 * P_final).sum(dim=2)
-    fb_err = torch.sqrt(2 * var_num / sum_P_safe)  
+    fb_err = torch.sqrt(var_num / sum_P_safe)  
     return fb, fb_err, P1_max
 
 def torch_welch(signals, fs, nperseg, noverlap=None):
@@ -395,7 +395,36 @@ def process_cpu_stage(pla_results, vacuum_data, IT, time_point, T_scan, Q_f, V_f
     f2 = float(fq_V[-1])
     mask_Q_part = fq_Q < f1
     mask_W_part = fq_W > f2
-    mask_W_part[:4] = False
+
+    w_indices = np.flatnonzero(mask_W_part)[:10]
+    v_tail_indices = mask_V_part[-3:]
+    fb_ref = np.median(fb_pla_V[v_tail_indices])
+    fb_ref_err = np.median(fb_err_V[v_tail_indices])
+    fb_continuity_limit = np.minimum(
+        3 * np.sqrt(fb_err_W[w_indices] ** 2 + fb_ref_err**2),
+        1.0,
+    )
+    valid_w_starts = (
+        (fb_err_W[w_indices] <= 2)
+        & (np.abs(fb_pla_W[w_indices] - fb_ref) <= fb_continuity_limit)
+    )
+    consecutive_starts = np.flatnonzero(
+        valid_w_starts[:-1]
+        & valid_w_starts[1:]
+        & (np.diff(w_indices) == 1)
+    )
+    if consecutive_starts.size:
+        w_start = int(w_indices[consecutive_starts[0]])
+    else:
+        valid_starts = w_indices[fb_err_W[w_indices] <= 2]
+        if valid_starts.size == 0:
+            raise ValueError('No valid W-band starting point was found')
+        w_start = int(valid_starts[0])
+
+    max_w_skip = 6
+    max_start = int(w_indices[min(max_w_skip, w_indices.size - 1)])
+    w_start = min(w_start, max_start)
+    mask_W_part[:w_start] = False
     mask_V_bool = np.zeros(fq_V.size, dtype=bool)
     mask_V_bool[mask_V_part] = True
     freq_all = np.concatenate([fq_Q[mask_Q_part], fq_V[mask_V_part], fq_W[mask_W_part]]).astype(float)
@@ -426,6 +455,7 @@ def process_cpu_stage(pla_results, vacuum_data, IT, time_point, T_scan, Q_f, V_f
     q_end = int(indQ[0]) if (hasattr(indQ, '__len__') and len(indQ) > 0) else None
     v_end = int(indV[0]) if (hasattr(indV, '__len__') and len(indV) > 0) else None
     ind2 = ind1
+    selected_ind2_snr = None
     spectral_masks = (
         (f[None, :] > spectral_filters[:, 0, None])
         & (f[None, :] < spectral_filters[:, 1, None])
@@ -439,33 +469,53 @@ def process_cpu_stage(pla_results, vacuum_data, IT, time_point, T_scan, Q_f, V_f
         freq_zero,
     )
     if (q_end is not None) and (ind1 <= q_end):
-        ind2_middle = auto_select2(
+        ind2_middle, snr = auto_select2(
             P_Q[mask_Q_part, :],
             spectrum_mask=spectral_masks[0],
-            noise_scalar=plasma_global_noise
+            noise_scalar=plasma_global_noise,
+            recover_shallow_dips=False,
         )
         if 0 <= ind2_middle < q_count:
-            ind2 = int(all_to_mid[int(ind2_middle)])
+            mapped_ind2 = int(all_to_mid[int(ind2_middle)])
+            if mapped_ind2 >= 0:
+                ind2 = mapped_ind2
+                selected_ind2_snr = float(snr[int(ind2_middle)])
     elif (v_end is not None) and (ind1 <= v_end) and (q_end is None or ind1 > q_end):
-        ind2_middle = auto_select2(
+        ind2_middle, snr = auto_select2(
             P_V[mask_V_part, :],
             spectrum_mask=spectral_masks[1],
-            noise_scalar=plasma_global_noise
+            noise_scalar=plasma_global_noise,
+            recover_shallow_dips=False,
         )
         if 0 <= ind2_middle < v_count:
-            ind2 = int(all_to_mid[q_count + int(ind2_middle)])
+            mapped_ind2 = int(all_to_mid[q_count + int(ind2_middle)])
+            if mapped_ind2 >= 0:
+                ind2 = mapped_ind2
+                selected_ind2_snr = float(snr[int(ind2_middle)])
     elif (v_end is not None) and (ind1 > v_end):
-        ind2_middle = auto_select2(
+        ind2_middle, snr = auto_select2(
             P_W[mask_W_part, :],
             spectrum_mask=spectral_masks[2],
-            noise_scalar=plasma_global_noise
+            noise_scalar=plasma_global_noise,
+            recover_shallow_dips=False,
         )
         w_count = np.count_nonzero(mask_W_part)
         if 0 <= ind2_middle < w_count:
-            ind2 = int(all_to_mid[q_count + v_count + int(ind2_middle)])
+            mapped_ind2 = int(all_to_mid[q_count + v_count + int(ind2_middle)])
+            if mapped_ind2 >= 0:
+                ind2 = mapped_ind2
+                selected_ind2_snr = float(snr[int(ind2_middle)])
     ind1 = int(ind1)
-    ind2 = ind1 if int(ind2) < 0 else int(ind2)
+    ind2 = int(ind2)
     final_ind = min(ind1, ind2)
+
+    if (
+        selected_ind2_snr is not None
+        and ind1 < ind2
+        and ind2 - ind1 > 2
+        and selected_ind2_snr > ENDPOINT_SNR_THRESHOLD
+    ):
+        final_ind = ind2
     tau_valid = tau_middle[:final_ind + 1]
     tau_err_valid = tau_err_middle[:final_ind + 1]
     freq_valid = freq_middle[:final_ind + 1]
@@ -569,11 +619,13 @@ def auto_select2(
     P,
     spectrum_mask,
     noise_scalar,
-    snr_contrast_ratio=ENDPOINT_SNR_CONTRAST_RATIO,
+    snr_threshold=ENDPOINT_SNR_THRESHOLD,
     consecutive_below=ENDPOINT_CONSECUTIVE_BELOW,
     local_anchor_ratio=0.1,
     anchor_min_window=5,
+    recover_shallow_dips=False,
 ):
+    """Use a fixed linear SNR threshold to determine the valid upper bound."""
     W = P.shape[0]
     masked_spectra = P[:, spectrum_mask]
     rows = np.arange(W)
@@ -596,7 +648,7 @@ def auto_select2(
         where=peak_max > 0,
     )
     if W <= 1:
-        return np.int64(max(W - 1, 0))
+        return np.int64(max(W - 1, 0)), snr
     win = min(max(int(W * local_anchor_ratio), anchor_min_window), W)
     windows = np.lib.stride_tricks.sliding_window_view(snr, win)
     centers = np.median(windows, axis=1)
@@ -605,31 +657,56 @@ def auto_select2(
     min_score = np.nanmin(scores)
     best_candidates = np.nonzero(np.isclose(scores, min_score))[0]
     best_start = int(best_candidates[best_candidates.size // 2])
-    best_end = min(best_start + win - 1, W - 1)
-    background = snr[best_start:best_end + 1]
-    bg_center = float(np.median(background))
-    signal_center = float(np.percentile(snr[:best_start], 75)) if best_start > 0 else bg_center
-    threshold = bg_center + snr_contrast_ratio * (signal_center - bg_center)
+    threshold = float(snr_threshold)
     below = snr < threshold
     crossing_start = None
-    for start in range(1, best_start + 1):
-        stop = start + consecutive_below
-        if stop <= W and np.all(below[start:stop]):
-            crossing_start = start
-            break
+    if recover_shallow_dips:
+        cursor = 1
+        while cursor <= best_start:
+            crossing = None
+            for start in range(cursor, best_start + 1):
+                stop = start + consecutive_below
+                if stop <= W and np.all(below[start:stop]):
+                    crossing = start
+                    break
+            if crossing is None:
+                break
+
+            low_stop = crossing + consecutive_below
+            shallow_dip = np.all(snr[crossing:low_stop] >= 7.5)
+            window_start = low_stop
+            window_stop = min(window_start + 5, W)
+            recovery_start = None
+            if shallow_dip:
+                for start in range(window_start, window_stop - 3 + 1):
+                    stop = start + 3
+                    if np.all(snr[start:stop] >= threshold):
+                        recovery_start = start
+                        break
+            if recovery_start is None:
+                crossing_start = crossing
+                break
+            cursor = recovery_start + 3
+    else:
+        for start in range(1, best_start + 1):
+            stop = start + consecutive_below
+            if stop <= W and np.all(below[start:stop]):
+                crossing_start = start
+                break
     if crossing_start is not None:
         upper_idx = crossing_start - 1
     else:
         above = np.nonzero(snr[:best_start + 1] >= threshold)[0]
         upper_idx = int(above[-1]) if above.size else max(best_start - 1, 0)
-    return np.int64(upper_idx)
+    return np.int64(upper_idx), snr
 
 def calculate_global_noise(band_data, freq_zero):
     window_noise = []
+    gaussian_95_ratio = np.exp(-0.5 * 1.96**2)
     for power, peak_max, frequency, window_mask, spectrum_mask in band_data:
         retained_mask = window_mask & (frequency > freq_zero)
         masked_power = power[retained_mask][:, spectrum_mask]
-        background_mask = masked_power < peak_max[retained_mask, None] / np.e
+        background_mask = masked_power < peak_max[retained_mask, None] * gaussian_95_ratio
         background_count = np.count_nonzero(background_mask, axis=1)
         background_sum = np.where(background_mask, masked_power, 0.0).sum(axis=1)
         window_noise.append(

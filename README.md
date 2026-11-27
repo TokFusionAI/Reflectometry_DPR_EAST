@@ -74,36 +74,41 @@ GPU-capable PyTorch processing
         │
         ▼
 CPU processing
-  ├─ vacuum-reference subtraction
-  ├─ group-delay calculation
-  ├─ Q/V/W frequency-region merging
-  ├─ zero-density/cyclotron-frequency boundary
-  ├─ error-CUSUM endpoint e1
-  ├─ sub-band SNR endpoint e2
-  ├─ final endpoint = min(e1, e2)
+  ├─ vacuum-reference subtraction and group-delay calculation
+  ├─ Q/V/W frequency-region merging with V-edge trimming
+  ├─ W-band start screening against V-tail fb/fb_err continuity
+  ├─ IT-dependent zero-density boundary with PCHIP group-delay extrapolation
+  ├─ robust one-sided error-CUSUM endpoint e1
+  ├─ fixed-threshold sub-band SNR endpoint e2 without shallow-dip recovery
+  ├─ conservative min(e1, e2), with a guarded SNR-supported extension to e2
   └─ recursive physics-based X-mode inversion
         │
         ▼
 Radial electron-density profile R–ne
 ```
 
-### Parameters used in the manuscript configuration
+### Current optimized reconstruction parameters
 
-| Parameter                   |                  Value | Meaning                                             |
-| --------------------------- | ---------------------: | --------------------------------------------------- |
-| Reflectometer bands         |                Q, V, W | Combined probing range of approximately 33–110 GHz |
-| Sampling rate               |               62.5 MHz | Raw I/Q digitization rate                           |
-| Sweep period                |                 50 μs | VCO sweep repetition period                         |
-| Effective sweep             |                 40 μs | Samples used from each sweep                        |
-| Sweeps per profile          |                      5 | Multi-period spectral estimate                      |
-| Frequency-window length     |            128 samples | Sliding window along each sweep                     |
-| Window step                 |             64 samples | 50% overlap                                         |
-| Welch frame / FFT length    |            256 samples | Spectral estimation frame                           |
-| Spectral threshold          |           `Pmax / e` | Bins retained for the weighted centroid             |
-| CUSUM parameters            | `k = 14`, `h = 14` | Error-based endpoint detection                      |
-| SNR contrast ratio          |               `0.12` | Adaptive SNR threshold interpolation                |
-| Consecutive low-SNR windows |                  `3` | Persistent-degradation criterion                    |
-| Zero-density radius         |                 2.37 m | Current inversion initialization value              |
+| Parameter                   |                                            Value | Meaning                                                                                                                                   |
+| --------------------------- | -----------------------------------------------: | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Reflectometer bands         |                                          Q, V, W | Combined probing range of approximately 33–110 GHz                                                                                       |
+| Sampling rate               |                                         62.5 MHz | Raw I/Q digitization rate                                                                                                                 |
+| Sweep period                |                                           50 μs | VCO sweep repetition period                                                                                                               |
+| Effective sweep             |                                           40 μs | Samples used from each sweep                                                                                                              |
+| Sweeps per profile          |                                                5 | Multi-period spectral estimate                                                                                                            |
+| Frequency-window length     |                                      128 samples | Sliding window along each sweep                                                                                                           |
+| Window step                 |                                       64 samples | 50% overlap                                                                                                                               |
+| Welch frame / FFT length    |                                      256 samples | Spectral estimation frame                                                                                                                 |
+| Spectral filters            | Q `(-2, 15)`, V `(0, 15)`, W `(0, 35)` MHz | Beat-frequency passbands                                                                                                                  |
+| Spectral threshold          |                                     `Pmax / e` | Bins retained for the weighted centroid                                                                                                   |
+| W-band start continuity     |  `3σ`, capped at 1.0 MHz; `fb_err ≤ 2 MHz` | Requires two consecutive valid windows among the first 10; falls back to the first error-valid window and skips at most 6 leading windows |
+| CUSUM parameters            |                           `k = 14`, `h = 12` | One-sided error-CUSUM with a robust sliding median/MAD anchor                                                                             |
+| SNR noise estimate          |                       10% two-sided trimmed mean | Cross-band background below the Gaussian 95% peak-power boundary                                                                          |
+| SNR threshold               |                                         `10.0` | Fixed linear threshold for endpoint e2                                                                                                    |
+| Consecutive low-SNR windows |                                                2 | Persistent-degradation criterion                                                                                                          |
+| Shallow-dip recovery        |                                         Disabled | Low-SNR runs remain terminal during endpoint screening                                                                                    |
+| Final endpoint              |                       `min(e1, e2)` by default | Extends to e2 only when `e2 - e1 > 2` and SNR at e2 exceeds 10                                                                          |
+| Zero-density radius         |                                           2.37 m | IT-dependent cyclotron-frequency boundary and inversion initialization                                                                    |
 
 The path and numerical defaults are defined in [`src/east_profile_recon/config.py`](src/east_profile_recon/config.py).
 
@@ -115,19 +120,19 @@ The values below are reported by the manuscript and are **not automatically repr
 
 The evaluation targets are density profiles produced by the established offline EAST DPR reconstruction workflow. Numerical X-mode inversion is followed by interpolation onto a common radial grid; these experimentally inverted profiles are used as references.
 
-| EAST discharge | Profiles | Mean-density accuracy | Profile-wise R² | RMSE (`10^19 m^-3`) |
-| -------------- | -------: | --------------------: | ---------------: | --------------------: |
-| #155039        |    2,000 |      0.9905 ± 0.0215 | 0.9954 ± 0.0385 |      0.0905 ± 0.1158 |
-| #156666        |    2,000 |      0.9904 ± 0.0089 | 0.9983 ± 0.0031 |      0.0323 ± 0.0224 |
-| #158837        |    2,000 |      0.9914 ± 0.0076 | 0.9993 ± 0.0045 |      0.0138 ± 0.0112 |
+| EAST discharge | Profiles | Mean-density accuracy |  Profile-wise R² | RMSE (`10^19 m^-3`) |
+| -------------- | -------: | --------------------: | ----------------: | --------------------: |
+| #155039        |    2,000 |      0.9931 ± 0.0053 |  0.9987 ± 0.0018 |      0.0654 ± 0.0401 |
+| #156666        |    2,000 |      0.9926 ± 0.0059 |  0.9991 ± 0.0012 |      0.0239 ± 0.0153 |
+| #158837        |    2,000 |      0.9923 ± 0.0066 | 0.9994 ± 0.0020  |      0.0121 ± 0.0107 |
 
-For the independent endpoint-screening test, the conservative `min(e1, e2)` rule agreed with manual annotations within two frequency windows for **91.67%** of 120 samples from 40 previously unseen discharges.
+For the independent endpoint-screening test, the conservative `min(e1, e2)` rule agreed with manual annotations within two frequency windows for **95.83%** of 120 samples from 40 previously unseen discharges.
 
 For the Type-I ELM interval of EAST #155039 (`5.56–5.96 s`, 800 valid profiles), the paper reports:
 
-- 98.77% average pedestal-height agreement;
-- 99.16% average mean-density accuracy; and
-- average profile-wise `R² = 0.9978`.
+- 98.62% average pedestal-height agreement;
+- 99.26% average mean-density accuracy; and
+- average profile-wise `R² = 0.9984`.
 
 The AI comparison for EAST #155039 uses the original authors' R–`ne` predictions and the same interpolation rule as the proposed method and reference profiles.
 
@@ -137,16 +142,16 @@ The reported **approximately 3.5 ms** value is the time for core reconstruction 
 
 On the paper's offline platform (AMD Ryzen 7 9700X, NVIDIA RTX 5060 Ti, Windows 11, PyTorch 2.8.0 with CUDA 12.8), the median single-profile timing after two warm-up runs was:
 
-| Stage                               |             Median |      IQR |
-| ----------------------------------- | -----------------: | -------: |
-| Five-period I/Q extraction          |           0.483 ms | 0.021 ms |
-| Host-to-device transfer             |           0.160 ms | 0.018 ms |
-| GPU-side computation                |           0.919 ms | 0.103 ms |
-| Device-to-host transfer             |           0.192 ms | 0.027 ms |
-| CPU-side computation                |           2.203 ms | 0.082 ms |
-| **Core reconstruction total** | **3.474 ms** |       — |
+| Stage                               |              Median |       IQR |
+| ----------------------------------- | ------------------: | --------: |
+| Five-period I/Q extraction          |           0.464 ms | 0.019 ms |
+| Host-to-device transfer             |           0.153 ms |  0.008 ms |
+| GPU-side computation                |            0.911 ms | 0.079 ms |
+| Device-to-host transfer             |            0.190 ms |  0.017 ms |
+| CPU-side computation                |           2.163 ms | 0.110 ms |
+| **Core reconstruction total** | **3.417 ms** |        — |
 
-The paper reports an 8.75× speedup over the traditional CPU-serial implementation for one profile and approximately 20× for large batches. These values are hardware-, software-, data-, and benchmark-protocol-dependent.
+The paper reports an 14.39× speedup over the traditional CPU-serial implementation for one profile and approximately 20× for large batches. These values are hardware-, software-, data-, and benchmark-protocol-dependent.
 
 ## Repository layout
 
@@ -445,15 +450,15 @@ Frames that fail these checks are skipped and counted by reason in the JSON summ
 
 For reference density `n_i`, candidate density `n̂_i`, and valid radial samples `R_i`, the evaluator reports:
 
-| Metric                  | Definition                                                              |
-| ----------------------- | ----------------------------------------------------------------------- |
-| Mean-density accuracy   | `1 -                                                                    |
-| Profile-wise R²        | `1 - Σ(n̂_i - n_i)² / Σ(n_i - mean(n))²`                         |
-| RMSE                    | `sqrt(mean((n̂_i - n_i)²))`, in the same density unit as `ne_fit` |
-| Mean relative error     | `mean(                                                                  |
-| NIAE                    | `∫                                                                     |
-| Maximum relative error  | `max(                                                                   |
-| Mean pointwise accuracy | `mean(1 -                                                               |
+| Metric                  | Definition                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Mean-density accuracy   | $1 - \frac{\lvert \operatorname{mean}(\hat{n}) - \operatorname{mean}(n) \rvert}{\operatorname{mean}(n)}$ |
+| Profile-wise R²        | $1 - \frac{\sum_i (\hat{n}_i - n_i)^2}{\sum_i (n_i - \operatorname{mean}(n))^2}$                         |
+| RMSE                    | $\sqrt{\frac{1}{N}\sum_i (\hat{n}_i - n_i)^2}$, in the same density unit as `ne_fit`                   |
+| Mean relative error     | $\frac{1}{N}\sum_i \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}$                                            |
+| NIAE                    | $\frac{\int \lvert \hat{n}(R) - n(R) \rvert\,dR}{\int n(R)\,dR}$                                         |
+| Maximum relative error  | $\max_i \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}$                                                       |
+| Mean pointwise accuracy | $\frac{1}{N}\sum_i \left(1 - \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}\right)$                           |
 
 Accuracy values are not clipped to `[0, 1]`; a strongly inaccurate candidate can therefore produce a negative accuracy. R² is recorded as `NaN` when the reference profile is effectively constant.
 
