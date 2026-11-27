@@ -4,6 +4,7 @@ from importlib import import_module
 _EXPORTS = {
     "run_single_timepoint": (".core", "run_single_timepoint"),
     "main_worker": (".core", "main_worker"),
+    "process_timepoints_batch": (".core", "process_timepoints_batch"),
     "get_IT": (".data", "get_IT"),
     "load_QVWdata": (".data", "load_QVWdata"),
     "load_vacuum_data": (".data", "load_vacuum_data"),

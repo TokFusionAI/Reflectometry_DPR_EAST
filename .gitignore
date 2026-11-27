@@ -8,6 +8,8 @@ build/
 dist/
 *.egg-info/
 .eggs/
+src/east_profile_recon/_inversion.so
+src/east_profile_recon/_inversion.dll
 
 # Virtual environments
 .venv/
