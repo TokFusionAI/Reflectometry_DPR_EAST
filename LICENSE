@@ -1,21 +1,224 @@
-MIT License
+Research and Academic Use License v1.0
 
-Copyright (c) 2026 Yaling Zhang
+Copyright © 2026 TokFusionAI. All rights not expressly granted under this License are reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+By downloading, copying, installing, accessing, executing, modifying, hosting, redistributing, or otherwise using the Software or any Derivative Work, you agree to be bound by the terms and conditions of this License. If you do not agree to these terms, you have no permission to use the Software.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. Definitions
+
+For the purposes of this License:
+
+(a) "License" means this Research and Academic Use License v1.0.
+
+(b) "Licensor" means the copyright holder(s) of the Software as identified in the accompanying copyright notice, repository, or project documentation.
+
+(c) "Software" means the software, source code, compiled or executable code, scripts, configuration files, documentation, accompanying datasets, pretrained models, weights, checkpoints, and any other materials distributed under this License.
+
+(d) "Source Code" means the preferred human-readable form of the Software or a Derivative Work for making modifications, including all associated source files, scripts, configuration files, and build or installation instructions reasonably necessary to build, modify, and run the Software or Derivative Work.
+
+(e) "Derivative Work" means any work based on, incorporating, modifying, adapting, translating, porting, or extending the Software, in whole or in part, including any modified codebase or any trained, fine-tuned, pruned, quantized, adapted, or distilled model or weights derived from the Software.
+
+(f) "Outputs" means any predictions, generated content, synthetic data, simulation results, trained, fine-tuned, or distilled model weights or checkpoints, or other artifacts produced by running, executing, or otherwise using the Software or any Derivative Work.
+
+(g) "Permitted Purposes" means personal, educational, or non-commercial academic research purposes, excluding any Commercial Use.
+
+(h) "Commercial Use" has the meaning set forth in Section 3.
+
+
+2. Grant of Permission
+
+Subject to the terms and conditions of this License, permission is granted, free of charge, to individuals, academic or educational institutions, and non-profit research organizations to use, execute, reproduce, modify, create Derivative Works of, display, host (subject to Section 7), and redistribute the Software and Derivative Works solely for Permitted Purposes.
+
+For the avoidance of doubt:
+
+(a) using the Software for classroom instruction, coursework, or student training at an academic or educational institution is permitted as an educational purpose, provided that the Software, Derivative Works, and Outputs are not commercially exploited; and
+
+(b) publishing scholarly works (such as peer-reviewed papers, preprints, theses, technical reports, presentations, figures, tables, or benchmark results) describing or presenting results obtained using the Software is permitted, including in venues operated by commercial academic publishers, provided that such publication does not transfer or grant any Commercial Use rights in the Software, Derivative Works, or Outputs.
+
+
+3. Commercial Use
+
+No permission is granted for Commercial Use.
+
+Commercial Use includes, without limitation:
+
+(a) use by, for, or on behalf of a for-profit entity (including corporate research laboratories and sponsored or contract projects whose deliverables, intellectual property, or commercial benefits accrue to a for-profit entity);
+
+(b) commercial research and development;
+
+(c) internal business use or operations;
+
+(d) deployment in a commercial or production environment;
+
+(e) provision of paid, subscription, ad-supported, or revenue-generating services;
+
+(f) provision of commercial hosted services, Software-as-a-Service (SaaS), cloud APIs, or remote execution platforms, as well as any free or freemium hosted service, API, or web demonstration operated by, for, or on behalf of a for-profit entity (including for marketing, lead generation, product evaluation, or data collection);
+
+(g) integration into commercial products, workflows, or services;
+
+(h) consulting, contracting, or custom development performed for commercial benefit;
+
+(i) use of the Software, Derivative Works, or Outputs to train, fine-tune, distill, evaluate, or otherwise improve any commercial model, algorithm, product, service, or dataset; or
+
+(j) any other use intended to generate commercial revenue or direct or indirect commercial advantage.
+
+Any Commercial Use requires prior written permission from the Licensor under a separate commercial license.
+
+No person or entity other than the Licensor may authorize Commercial Use of the Software, any Derivative Work, or any Outputs.
+
+
+4. Outputs and Derived Models
+
+All Outputs generated by or derived from the Software or any Derivative Work may be used and shared solely for Permitted Purposes.
+
+Outputs may not be used for any Commercial Use. Without limiting Section 3, recipients may not sell, license, commercially distribute, or use Outputs (including predictions, generated data, synthetic datasets, simulation results, or trained, fine-tuned, or distilled model weights or checkpoints) in commercial products or services, in internal commercial operations, or to train, fine-tune, distill, validate, or improve any commercial model, algorithm, system, or dataset.
+
+Outputs may not be licensed or distributed under any terms (including, without limitation, CC0, CC-BY, MIT, BSD, or Apache) that purport to permit Commercial Use. Any redistribution of Outputs consisting of or incorporating model weights, checkpoints, or datasets derived from the Software must be accompanied by a copy of or direct link to this License and a clear notice binding downstream recipients to Permitted Purposes only and prohibiting Commercial Use under this License.
+
+Nothing in this Section restricts scholarly publication as permitted under Section 2(b).
+
+
+5. Redistribution and Source Code Availability
+
+Redistribution of the Software or Derivative Works is permitted solely for Permitted Purposes, provided that:
+
+(a) the Software and all Derivative Works remain licensed solely under this License;
+
+(b) the complete corresponding Source Code for the Software and any Derivative Work (including all modifications) is provided with the redistribution or made publicly and readily available free of charge under this License, whether the redistribution is in source, compiled, binary, container, or executable form;
+
+(c) no recipient is granted rights broader than or inconsistent with those granted under this License;
+
+(d) all copyright notices, license notices, patent notices, modification notices, attribution and citation notices, and commercial-use and Outputs restrictions are preserved;
+
+(e) a complete copy of this License accompanies any redistribution; and
+
+(f) no recipient may grant a commercial license, sublicense, or other authorization inconsistent with this License.
+
+Redistribution does not constitute sublicensing.
+
+Each recipient receives rights directly from the Licensor under this License and not through the person or entity redistributing the Software or Derivative Work.
+
+
+6. Derivative Works and Modification Notices
+
+Any Derivative Work based on, incorporating, or modifying the Software remains subject to this License and may be used, hosted, or redistributed only under this License unless the Licensor expressly authorizes otherwise in writing. Whenever a Derivative Work is redistributed or hosted over a network, its complete corresponding Source Code must be made publicly and readily available free of charge under this License in accordance with Sections 5 and 7.
+
+Derivative Works may not be relicensed under any license that permits Commercial Use or is otherwise inconsistent with this License, including, without limitation, MIT, BSD, Apache, GPL, LGPL, AGPL, proprietary, or commercial licenses.
+
+Any modified files or Derivative Works must carry prominent notices stating that the Software has been modified, clearly identifying the author(s) of the modifications, the date of modification, and a summary of the changes, so that modified versions are not misrepresented as the original Software.
+
+
+7. Hosted Services and Non-Commercial Online Demonstrations
+
+Commercial hosted services, SaaS, cloud APIs, and remote execution platforms are strictly prohibited under Section 3.
+
+If a permitted recipient hosts or operates the Software or a Derivative Work as a non-commercial academic or educational online service, API, or web demonstration accessible over a network, the operator must:
+
+(a) operate the service solely for Permitted Purposes and not for Commercial Use;
+
+(b) prominently display on the service's user interface or API documentation the applicable copyright notices, a copy of or direct link to this License, commercial-use and Outputs restrictions, attribution and citation notices, and (if modified) modification notices; and
+
+(c) if the hosted version is a Derivative Work or modified version of the Software, make its complete corresponding Source Code publicly and readily available free of charge under this License.
+
+
+8. No Sublicensing
+
+The rights granted under this License are personal to each recipient and are non-sublicensable.
+
+No recipient may grant to any third party any right to use, host, distribute, commercially exploit, or otherwise license the Software, any Derivative Work, or any Outputs beyond the rights expressly granted under this License.
+
+
+9. Patent Rights
+
+No patent rights are granted under this License unless expressly granted in writing by the Licensor.
+
+Any rights under patents owned or controlled by the Licensor, including rights necessary for Commercial Use of the Software or any Derivative Work, must be obtained separately from the Licensor.
+
+
+10. Contributions
+
+Acceptance and inclusion of any contribution (including pull requests, patches, code, documentation, datasets, or model weights) into the Software requires the contributor to execute a separate Contributor License Agreement (CLA) with the Licensor, unless otherwise expressly agreed in writing by the Licensor.
+
+Submitting a contribution without an executed CLA does not obligate the Licensor to accept, review, or incorporate the contribution, nor does it grant the contributor any ownership or rights in the Software beyond this License.
+
+
+11. Academic Citation and Attribution
+
+Any publication, presentation, technical report, thesis, benchmark, dataset, or software release that uses the Software, Derivative Works, or Outputs must follow the citation and attribution requirements specified in the repository's README, CITATION.cff, or other accompanying project documentation, if provided.
+
+If no specific citation instructions are provided, recipients must still give appropriate academic credit to the Software and its authors, including a reference to the original repository or project page.
+
+
+12. Trademarks and No Endorsement
+
+This License does not grant any rights to use the trade names, trademarks, service marks, logos, names, or institutional affiliations of the Licensor, authors, contributors, or their affiliated institutions, except as required for reasonable and customary use in describing the origin of the Software and reproducing required copyright, license, and attribution notices.
+
+Neither the names, logos, nor trademarks of the Licensor, authors, contributors, or their affiliated institutions may be used to endorse or promote any product, service, organization, or Derivative Work derived from the Software without prior written permission.
+
+
+13. Preservation of Notices
+
+All copies, redistributions, and Derivative Works must preserve:
+
+(a) applicable copyright notices;
+
+(b) a complete copy of this License;
+
+(c) patent-rights notices;
+
+(d) commercial-use and Outputs restrictions;
+
+(e) modification notices, where applicable; and
+
+(f) any attribution and citation notices included with the Software.
+
+These notices may not be removed, obscured, or misrepresented.
+
+
+14. Third-Party Components
+
+The Software may include, incorporate, or depend upon third-party software, libraries, datasets, pretrained weights, or other materials subject to separate license terms.
+
+Nothing in this License limits, modifies, or supersedes the license terms of such third-party components, which remain governed solely by their respective licenses. Recipients are responsible for complying with all applicable third-party license terms.
+
+
+15. Other Permissions
+
+Any use outside the permissions expressly granted by this License requires prior written permission from the Licensor.
+
+Requests for commercial licenses, CLAs, or other permissions should be directed to the Licensor using the contact information provided in the repository, project documentation, project website, or other accompanying materials.
+
+
+16. Termination and Survival
+
+Any Commercial Use or willful violation of this License automatically and immediately terminates all permissions granted under it.
+
+For a first-time, inadvertent, non-commercial violation of this License (such as an unintentional omission of a required notice), the recipient's permissions will terminate automatically unless the violation is fully cured within thirty (30) days after the recipient discovers or receives notice of the violation. Any repeated violation or failure to cure terminates all permissions immediately.
+
+Upon termination, the recipient must immediately cease all use, execution, hosting, modification, redistribution, and other exercise of rights granted under this License with respect to the Software and any Derivative Works, and cease any use or distribution of Outputs in violation of this License, unless and until the Licensor provides written reinstatement.
+
+Termination of a recipient's rights under this License does not terminate the rights of compliant downstream recipients who received the Software or Derivative Works prior to such termination, provided that those downstream recipients remain in full compliance with this License.
+
+Sections 1, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, and 19 shall survive any termination of this License.
+
+
+17. Disclaimer of Warranty and No Support Obligation
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE, DERIVATIVE WORKS, AND OUTPUTS ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS, IMPLIED, OR STATUTORY, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, COMPLETENESS, RELIABILITY, OR FITNESS FOR ANY PARTICULAR USE.
+
+THE SOFTWARE, DERIVATIVE WORKS, AND OUTPUTS ARE NOT DESIGNED, INTENDED, OR CERTIFIED FOR USE IN SAFETY-CRITICAL, CLINICAL, MEDICAL, DIAGNOSTIC, LIFE-SUPPORT, AEROSPACE, NUCLEAR, OR REGULATORY DECISION-MAKING ENVIRONMENTS WHERE FAILURE COULD LEAD TO DEATH, PERSONAL INJURY, OR SEVERE PROPERTY OR ENVIRONMENTAL DAMAGE.
+
+NEITHER THE LICENSOR NOR ANY AUTHOR OR CONTRIBUTOR HAS ANY OBLIGATION TO PROVIDE MAINTENANCE, UPDATES, BUG FIXES, ENHANCEMENTS, OR TECHNICAL SUPPORT FOR THE SOFTWARE.
+
+
+18. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE COPYRIGHT HOLDER(S), LICENSOR, AUTHORS, CONTRIBUTORS, OR THEIR AFFILIATED INSTITUTIONS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, PUNITIVE, OR CONSEQUENTIAL DAMAGES, OR ANY OTHER CLAIM, DAMAGES, OR LIABILITY WHATSOEVER (INCLUDING, WITHOUT LIMITATION, LOSS OF DATA, LOSS OF PROFITS, BUSINESS INTERRUPTION, OR PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES), WHETHER IN AN ACTION OF CONTRACT, TORT (INCLUDING NEGLIGENCE), STRICT LIABILITY, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE, DERIVATIVE WORKS, OUTPUTS, OR THE USE OR OTHER DEALINGS THEREIN, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+
+19. Severability and No Waiver
+
+If any provision of this License is held to be invalid, illegal, or unenforceable under applicable law, such provision shall be reformed or limited to the minimum extent necessary to make it enforceable, and the remaining provisions of this License shall remain in full force and effect.
+
+No failure or delay by the Licensor in exercising any right or remedy under this License shall constitute a waiver of that or any other right or remedy.
