@@ -1,5 +1,7 @@
 import numpy as np
 
+from .. import _inversion_c
+
 
 def read_QVWdata(time_point: float, filename_IQ: str):
     """Extract aligned Q, V, and W plasma IQ data for one time point."""
@@ -16,15 +18,26 @@ def read_QVWdata(time_point: float, filename_IQ: str):
     period1 = period * 2
     datalength_IQ = int(np.ceil(T_period * fs_IQ * period1 * 8))  # int16 values per time point
     bytes_per_timepoint = datalength_IQ * 2  # Each int16 value occupies two bytes
-    L = datalength_IQ // 8
     time_diff = time_point - time_trigger
     offset_samples = int(np.ceil(fs_IQ * time_diff) * 2 * 8)
     with open(filename_IQ, 'rb') as fid:
         fid.seek(offset_samples)
         data = fid.read(bytes_per_timepoint)
     # 1. Convert the binary buffer to a NumPy array.
-    data_cpu = np.frombuffer(data, dtype=np.int16)
-    data_cpu = data_cpu.reshape(-1, 8).T
+    data_raw = np.frombuffer(data, dtype=np.int16)
+    L = data_raw.size // 8
+    if _inversion_c.HAS_C_IQ_LOADER and np.all(IQ_sign == 1):
+        return _inversion_c.extract_qvw_from_int16_c(
+            data_raw,
+            L,
+            period,
+            scan_length,
+            period_length,
+            int(V_IQ_delay * fs_IQ),
+            time_point,
+            ts_IQ,
+        )
+    data_cpu = data_raw.reshape(-1, 8).T
     # 2. Locate the trigger-channel maximum.
     L = data_cpu.shape[1]
     # search_periods = 2

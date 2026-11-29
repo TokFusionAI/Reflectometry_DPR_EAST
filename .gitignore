@@ -10,6 +10,8 @@ dist/
 .eggs/
 src/east_profile_recon/_inversion.so
 src/east_profile_recon/_inversion.dll
+src/east_profile_recon/_spectral_cuda_lib.so
+src/east_profile_recon/_spectral_cuda_lib.dll
 
 # Virtual environments
 .venv/

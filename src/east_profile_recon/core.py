@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import math
 import time
 from pathlib import Path
@@ -7,7 +8,7 @@ import numpy as np
 import scipy.io as sio
 import torch
 
-from . import _inversion_c
+from . import _inversion_c, _spectral_cuda
 from .config import (
     DEFAULT_DATA_ROOT,
     DEFAULT_FILTERS,
@@ -50,6 +51,8 @@ _WELCH_CACHE = {}
 _FREQ_GRID_CACHE = {}
 _FILTER_CACHE = {}
 _NBR_OFFSETS_CACHE = {}
+_CUDA_GRAPH_CACHE = {}
+_RUNNER_CACHE = {}
 
 
 def __getattr__(name):
@@ -354,20 +357,15 @@ def main_worker(
             str(filename_IQ),
         )
     # plot_iq_data(t_point_np, Q_point_np, V_point_np, W_point_np)
-    Q_point = torch.from_numpy(Q_point_np).to(device)
-    V_point = torch.from_numpy(V_point_np).to(device)
-    W_point = torch.from_numpy(W_point_np).to(device)
-    T_scan = DEFAULT_T_SCAN
-    Q_f = np.array(Q_F_BASE) + FREQ_OFFSET
-    V_f = np.array(V_F_BASE) + FREQ_OFFSET
-    W_f = np.array(W_F_BASE) + FREQ_OFFSET
-    scan_len = Q_point.shape[1]
-    fq_Q, fq_V, fq_W, fq_batch = _get_freq_grid_cache(device, scan_len, Q_f, V_f, W_f)
-    pla_results = process_three_bands(
-        Q_point, V_point, W_point, fq_Q, fq_V, fq_W, device, fq_batch=fq_batch
-    )
-    timepoint_result = process_cpu_stage(
-        pla_results, vac_data, IT, time_point, T_scan, Q_f, V_f, W_f, shot_str
+    timepoint_result = reconstruct_single_profile(
+        Q_point_np,
+        V_point_np,
+        W_point_np,
+        vac_data,
+        IT,
+        time_point,
+        shot_str=shot_str,
+        device=device,
     )
     result = {
         "shot": shot_str,
@@ -377,6 +375,439 @@ def main_worker(
     }
     shot_results[shot_str] = result
     return shot_results
+
+
+def _get_or_capture_cuda_graph(
+    device,
+    data_shape,
+    data_dtype,
+    window_size,
+    fftpoint,
+    fs,
+    filters,
+    f_band,
+):
+    key = (
+        str(device),
+        tuple(int(d) for d in data_shape),
+        data_dtype,
+        int(window_size),
+        int(fftpoint),
+        float(fs),
+        tuple(int(d) for d in filters.shape),
+        tuple(int(d) for d in f_band.shape),
+    )
+    if key in _CUDA_GRAPH_CACHE:
+        return _CUDA_GRAPH_CACHE[key]
+
+    try:
+        static_data = torch.empty(data_shape, dtype=data_dtype, device=device)
+        static_filters = filters.clone()
+        static_f_band = f_band.clone()
+        step_size = window_size // 2
+
+        def _spectral_graph_body(d_in, flt_in, fb_in):
+            freq_m, f_out, P_out, _ = sliding_window_batch(
+                d_in, window_size, step_size, fftpoint, fs, fb_in
+            )
+            fb_b, fbe_b, pmax_b, bgn_b, pk3_b = find_fb_batch(
+                f_out, P_out, flt_in, return_stats=True
+            )
+            packed = torch.stack([freq_m, fb_b, fbe_b, pmax_b, bgn_b, pk3_b], dim=0)
+            return packed, P_out, f_out
+
+        # Warm up cuFFT plans and caching allocator on a side stream before capture
+        side_stream = torch.cuda.Stream(device=device)
+        cur_stream = torch.cuda.current_stream(device=device)
+        side_stream.wait_stream(cur_stream)
+        with torch.cuda.stream(side_stream):
+            for _ in range(2):
+                _spectral_graph_body(static_data, static_filters, static_f_band)
+        cur_stream.wait_stream(side_stream)
+
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            static_packed, static_P, static_f = _spectral_graph_body(
+                static_data, static_filters, static_f_band
+            )
+
+        pinned_in = torch.empty(data_shape, dtype=data_dtype, pin_memory=True)
+        pinned_out = torch.empty(
+            static_packed.shape, dtype=torch.float64, pin_memory=True
+        )
+        entry = {
+            "graph": graph,
+            "static_data": static_data,
+            "static_filters": static_filters,
+            "static_f_band": static_f_band,
+            "captured_filters": filters,
+            "captured_f_band": f_band,
+            "static_packed": static_packed,
+            "static_P": static_P,
+            "static_f": static_f,
+            "pinned_in": pinned_in,
+            "pinned_in_np": pinned_in.numpy(),
+            "pinned_out": pinned_out,
+            "pinned_out_np": pinned_out.numpy(),
+        }
+    except RuntimeError:
+        entry = None
+    _CUDA_GRAPH_CACHE[key] = entry
+    return entry
+
+
+def _ensure_c64_contiguous(arr):
+    if isinstance(arr, np.ndarray) and arr.dtype == np.complex64 and arr.flags.c_contiguous:
+        return arr
+    return np.ascontiguousarray(arr, dtype=np.complex64)
+
+
+class SingleProfileRunner:
+    """Reusable low-overhead runner for single-profile (B=1) reconstruction."""
+
+    def __init__(
+        self,
+        vacuum_data,
+        T_scan=DEFAULT_T_SCAN,
+        Q_f=None,
+        V_f=None,
+        W_f=None,
+        device=None,
+    ):
+        self.device = _resolve_device(device)
+        self.vacuum_data = tuple(vacuum_data)
+        self.T_scan = float(T_scan)
+        self.Q_f = (
+            np.array(Q_F_BASE, dtype=np.float64) + FREQ_OFFSET
+            if Q_f is None
+            else np.asarray(Q_f, dtype=np.float64)
+        )
+        self.V_f = (
+            np.array(V_F_BASE, dtype=np.float64) + FREQ_OFFSET
+            if V_f is None
+            else np.asarray(V_f, dtype=np.float64)
+        )
+        self.W_f = (
+            np.array(W_F_BASE, dtype=np.float64) + FREQ_OFFSET
+            if W_f is None
+            else np.asarray(W_f, dtype=np.float64)
+        )
+        self.vac_6xN = np.ascontiguousarray(
+            np.stack(self.vacuum_data, axis=0), dtype=np.float64
+        )
+        self.n_vac = int(self.vac_6xN.shape[1])
+        self.band_f_start_3 = np.array(
+            [self.Q_f[0] * 4.0, self.V_f[0] * 4.0, self.W_f[0] * 6.0], dtype=np.float64
+        )
+        self.band_f_end_3 = np.array(
+            [self.Q_f[1] * 4.0, self.V_f[1] * 4.0, self.W_f[1] * 6.0], dtype=np.float64
+        )
+        self.filters_6 = np.ascontiguousarray(DEFAULT_FILTERS, dtype=np.float64).ravel()
+
+        self._R_108 = np.empty(108, dtype=np.float64)
+        self._N_108 = np.empty(108, dtype=np.float64)
+        self._R_final_buf = np.empty(108, dtype=np.float64)
+        self._N_final_buf = np.empty(108, dtype=np.float64)
+        self._bounds = np.empty(6, dtype=np.int64)
+        self._n_final_c = ctypes.c_int(0)
+        self._n_tau_c = ctypes.c_int(0)
+        self._n_win_cap = 0
+        self._tau_buf = None
+        self._freq_buf = None
+        self._ensure_tau_cap(max(128, self.n_vac))
+
+        self._f_start_p = self.band_f_start_3.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._f_end_p = self.band_f_end_3.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._flt_p = self.filters_6.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._vac_p = self.vac_6xN.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._R108_p = self._R_108.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._N108_p = self._N_108.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._Rf_p = self._R_final_buf.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._Nf_p = self._N_final_buf.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+        self._bnds_p = self._bounds.ctypes.data_as(_inversion_c._C_INT64_P)
+        self._nf_ref = ctypes.byref(self._n_final_c)
+        self._nt_ref = ctypes.byref(self._n_tau_c)
+
+    def _ensure_tau_cap(self, n_win):
+        if n_win > self._n_win_cap:
+            self._n_win_cap = n_win
+            self._tau_buf = np.empty(3 * n_win + 1, dtype=np.float64)
+            self._freq_buf = np.empty(3 * n_win + 1, dtype=np.float64)
+            self._tau_p = self._tau_buf.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+            self._freq_p = self._freq_buf.ctypes.data_as(_inversion_c._C_DOUBLE_P)
+
+    def _pack_result(self, IT, time_point):
+        nf = int(self._n_final_c.value)
+        nt = int(self._n_tau_c.value)
+        return {
+            "final": {
+                "R": self._R_final_buf[:nf].copy(),
+                "ne": self._N_final_buf[:nf].copy(),
+                "tau": self._tau_buf[:nt].copy(),
+                "freq": self._freq_buf[:nt].copy(),
+                "IT": IT,
+            },
+            "processed_data": {
+                "R": self._R_108.copy(),
+                "ne": self._N_108.copy(),
+                "indx": self._bounds.copy(),
+            },
+            "time_point": time_point,
+        }
+
+    def run(self, Q_point_np, V_point_np, W_point_np, IT, time_point, shot_str=""):
+        q_arr = np.asarray(Q_point_np)
+        v_arr = np.asarray(V_point_np)
+        w_arr = np.asarray(W_point_np)
+        period, scan_len = int(q_arr.shape[0]), int(q_arr.shape[1])
+        step_size = WINDOW_SIZE // 2
+        n_win = (scan_len - WINDOW_SIZE) // step_size + 1
+        native_shape_ok = (
+            FFTPOINT == 256
+            and q_arr.ndim == 2
+            and v_arr.shape == q_arr.shape
+            and w_arr.shape == q_arr.shape
+            and period * WINDOW_SIZE >= 256
+            and n_win == self.n_vac
+            and q_arr.dtype == np.complex64
+            and v_arr.dtype == np.complex64
+            and w_arr.dtype == np.complex64
+        )
+        is_cuda = str(self.device).startswith("cuda")
+
+        # Fast Track 2: single fused CUDA kernel + C CPU stage (1 native call)
+        if is_cuda and native_shape_ok and _spectral_cuda.HAS_CUDA_KERNEL and _spectral_cuda._fn_recon_cuda is not None:
+            q_c = _ensure_c64_contiguous(q_arr)
+            v_c = _ensure_c64_contiguous(v_arr)
+            w_c = _ensure_c64_contiguous(w_arr)
+            self._ensure_tau_cap(n_win)
+            rc = _spectral_cuda._fn_recon_cuda(
+                q_c.ctypes.data_as(_spectral_cuda._C_FLOAT_P),
+                v_c.ctypes.data_as(_spectral_cuda._C_FLOAT_P),
+                w_c.ctypes.data_as(_spectral_cuda._C_FLOAT_P),
+                period,
+                scan_len,
+                WINDOW_SIZE,
+                float(FS),
+                self._f_start_p,
+                self._f_end_p,
+                self._flt_p,
+                self._vac_p,
+                float(IT),
+                self.T_scan,
+                float(self.Q_f[0]),
+                float(self.Q_f[1]),
+                float(self.V_f[0]),
+                float(self.V_f[1]),
+                float(self.W_f[0]),
+                float(self.W_f[1]),
+                float(ENDPOINT_CUSUM_K),
+                float(ENDPOINT_CUSUM_H),
+                float(ENDPOINT_SNR_THRESHOLD),
+                int(ENDPOINT_CONSECUTIVE_BELOW),
+                self._R108_p,
+                self._N108_p,
+                self._Rf_p,
+                self._Nf_p,
+                self._nf_ref,
+                self._bnds_p,
+                self._tau_p,
+                self._freq_p,
+                self._nt_ref,
+            )
+            if rc == -2:
+                raise ValueError("No valid W-band starting point was found")
+            if rc != 0:
+                raise RuntimeError(f"reconstruct_single_cuda_c failed with code {rc}")
+            return self._pack_result(IT, time_point)
+
+        # Fast Track 3: fused OpenMP C CPU-only spectral + CPU stage (1 native call)
+        if (not is_cuda) and native_shape_ok and _inversion_c.HAS_C_CPU_FULL and _inversion_c._fn_recon_cpu is not None:
+            q_c = _ensure_c64_contiguous(q_arr)
+            v_c = _ensure_c64_contiguous(v_arr)
+            w_c = _ensure_c64_contiguous(w_arr)
+            self._ensure_tau_cap(n_win)
+            rc = _inversion_c._fn_recon_cpu(
+                q_c.ctypes.data_as(_inversion_c._C_FLOAT_P),
+                v_c.ctypes.data_as(_inversion_c._C_FLOAT_P),
+                w_c.ctypes.data_as(_inversion_c._C_FLOAT_P),
+                period,
+                scan_len,
+                WINDOW_SIZE,
+                float(FS),
+                self._f_start_p,
+                self._f_end_p,
+                self._flt_p,
+                self._vac_p,
+                float(IT),
+                self.T_scan,
+                float(self.Q_f[0]),
+                float(self.Q_f[1]),
+                float(self.V_f[0]),
+                float(self.V_f[1]),
+                float(self.W_f[0]),
+                float(self.W_f[1]),
+                float(ENDPOINT_CUSUM_K),
+                float(ENDPOINT_CUSUM_H),
+                float(ENDPOINT_SNR_THRESHOLD),
+                int(ENDPOINT_CONSECUTIVE_BELOW),
+                self._R108_p,
+                self._N108_p,
+                self._Rf_p,
+                self._Nf_p,
+                self._nf_ref,
+                self._bnds_p,
+                self._tau_p,
+                self._freq_p,
+                self._nt_ref,
+            )
+            if rc == -2:
+                raise ValueError("No valid W-band starting point was found")
+            if rc != 0:
+                raise RuntimeError(f"reconstruct_single_cpu_c failed with code {rc}")
+            return self._pack_result(IT, time_point)
+
+        # Fallback: PyTorch CUDA Graph (if CUDA) or eager PyTorch + packed/Python CPU stage
+        fq_Q, fq_V, fq_W, fq_batch = _get_freq_grid_cache(
+            self.device, scan_len, self.Q_f, self.V_f, self.W_f
+        )
+        if is_cuda:
+            filters = _get_filter_cache(self.device, DEFAULT_FILTERS)
+            dtype_t = torch.from_numpy(q_arr).dtype
+            data_shape = (3, period, scan_len)
+            entry = _get_or_capture_cuda_graph(
+                self.device,
+                data_shape,
+                dtype_t,
+                WINDOW_SIZE,
+                FFTPOINT,
+                FS,
+                filters,
+                fq_batch,
+            )
+            if entry is not None:
+                pinned_in_np = entry["pinned_in_np"]
+                pinned_in_np[0] = q_arr
+                pinned_in_np[1] = v_arr
+                pinned_in_np[2] = w_arr
+                entry["static_data"].copy_(entry["pinned_in"], non_blocking=True)
+                if filters is not entry["captured_filters"]:
+                    entry["static_filters"].copy_(filters)
+                    entry["captured_filters"] = filters
+                if fq_batch is not entry["captured_f_band"]:
+                    entry["static_f_band"].copy_(fq_batch)
+                    entry["captured_f_band"] = fq_batch
+                entry["graph"].replay()
+                entry["pinned_out"].copy_(entry["static_packed"], non_blocking=True)
+                torch.cuda.synchronize(self.device)
+                p_out = entry["pinned_out_np"]
+                if _inversion_c.HAS_C_CPU_STAGE and _inversion_c._fn_cpu_stage_packed is not None:
+                    self._ensure_tau_cap(n_win)
+                    rc = _inversion_c._fn_cpu_stage_packed(
+                        n_win,
+                        p_out.ctypes.data_as(_inversion_c._C_DOUBLE_P),
+                        self._vac_p,
+                        float(IT),
+                        self.T_scan,
+                        float(self.Q_f[0]),
+                        float(self.Q_f[1]),
+                        float(self.V_f[0]),
+                        float(self.V_f[1]),
+                        float(self.W_f[0]),
+                        float(self.W_f[1]),
+                        float(ENDPOINT_CUSUM_K),
+                        float(ENDPOINT_CUSUM_H),
+                        float(ENDPOINT_SNR_THRESHOLD),
+                        int(ENDPOINT_CONSECUTIVE_BELOW),
+                        self._R108_p,
+                        self._N108_p,
+                        self._Rf_p,
+                        self._Nf_p,
+                        self._nf_ref,
+                        self._bnds_p,
+                        self._tau_p,
+                        self._freq_p,
+                        self._nt_ref,
+                    )
+                    if rc == -2:
+                        raise ValueError("No valid W-band starting point was found")
+                    if rc != 0:
+                        raise RuntimeError(f"process_cpu_stage_packed_c failed with code {rc}")
+                    return self._pack_result(IT, time_point)
+                pla_results = {
+                    "freq_m": p_out[0],
+                    "fb": p_out[1],
+                    "fb_err": p_out[2],
+                    "P_max": p_out[3],
+                    "bg_noise": p_out[4],
+                    "peak_3bin": p_out[5],
+                }
+                return process_cpu_stage(
+                    pla_results,
+                    self.vacuum_data,
+                    IT,
+                    time_point,
+                    self.T_scan,
+                    self.Q_f,
+                    self.V_f,
+                    self.W_f,
+                    shot_str,
+                )
+
+        Q_point = torch.as_tensor(q_arr, device=self.device)
+        V_point = torch.as_tensor(v_arr, device=self.device)
+        W_point = torch.as_tensor(w_arr, device=self.device)
+        pla_results = process_three_bands(
+            Q_point, V_point, W_point, fq_Q, fq_V, fq_W, self.device, fq_batch=fq_batch
+        )
+        return process_cpu_stage(
+            pla_results,
+            self.vacuum_data,
+            IT,
+            time_point,
+            self.T_scan,
+            self.Q_f,
+            self.V_f,
+            self.W_f,
+            shot_str,
+        )
+
+
+def _get_cached_runner(vacuum_data, T_scan, Q_f, V_f, W_f, device):
+    device = _resolve_device(device)
+    q0, q1 = (Q_F_BASE[0] + FREQ_OFFSET, Q_F_BASE[1] + FREQ_OFFSET) if Q_f is None else (float(Q_f[0]), float(Q_f[1]))
+    v0, v1 = (V_F_BASE[0] + FREQ_OFFSET, V_F_BASE[1] + FREQ_OFFSET) if V_f is None else (float(V_f[0]), float(V_f[1]))
+    w0, w1 = (W_F_BASE[0] + FREQ_OFFSET, W_F_BASE[1] + FREQ_OFFSET) if W_f is None else (float(W_f[0]), float(W_f[1]))
+    key = (str(device), float(T_scan), q0, q1, v0, v1, w0, w1)
+    runner = _RUNNER_CACHE.get(key)
+    if runner is not None and len(runner.vacuum_data) == len(vacuum_data) and all(
+        a is b for a, b in zip(runner.vacuum_data, vacuum_data)
+    ):
+        return runner
+    runner = SingleProfileRunner(
+        vacuum_data, T_scan=T_scan, Q_f=(q0, q1), V_f=(v0, v1), W_f=(w0, w1), device=device
+    )
+    _RUNNER_CACHE[key] = runner
+    return runner
+
+
+def reconstruct_single_profile(
+    Q_point_np,
+    V_point_np,
+    W_point_np,
+    vacuum_data,
+    IT,
+    time_point,
+    T_scan=DEFAULT_T_SCAN,
+    Q_f=None,
+    V_f=None,
+    W_f=None,
+    shot_str="",
+    device=None,
+):
+    """Reconstruct one aligned Q/V/W profile via the fastest available backend."""
+    runner = _get_cached_runner(vacuum_data, T_scan, Q_f, V_f, W_f, device)
+    return runner.run(Q_point_np, V_point_np, W_point_np, IT, time_point, shot_str=shot_str)
 
 
 def process_three_bands(
@@ -492,6 +923,42 @@ def refl_fb_analysis_batch(data, window_size, fftpoint, fs, filters, f_band):
 
     ``data`` has shape ``[batch, period, scan_length]``.
     """
+    if data.is_cuda and not torch.cuda.is_current_stream_capturing():
+        entry = _get_or_capture_cuda_graph(
+            data.device,
+            data.shape,
+            data.dtype,
+            window_size,
+            fftpoint,
+            fs,
+            filters,
+            f_band,
+        )
+        if entry is not None:
+            entry["static_data"].copy_(data)
+            if filters is not entry["captured_filters"]:
+                entry["static_filters"].copy_(filters)
+                entry["captured_filters"] = filters
+            if f_band is not entry["captured_f_band"]:
+                entry["static_f_band"].copy_(f_band)
+                entry["captured_f_band"] = f_band
+            entry["graph"].replay()
+            packed = entry["static_packed"].clone()
+            P_out = entry["static_P"].clone()
+            return {
+                "freq_m": packed[0],
+                "fb": packed[1],
+                "fb_err": packed[2],
+                "P": P_out,
+                "P_max": packed[3],
+                "bg_noise": packed[4],
+                "peak_3bin": packed[5],
+                "f": entry["static_f"],
+                "filters": filters,
+                "f_band": f_band,
+                "data": data,
+            }
+
     step_size = window_size // 2
     freq_m, f, P, n_segments = sliding_window_batch(
         data, window_size, step_size, fftpoint, fs, f_band
@@ -690,6 +1157,42 @@ def process_cpu_stage(pla_results, vacuum_data, IT, time_point, T_scan, Q_f, V_f
             f = _asnumpy(pla_results["f"])
             spectral_filters = _asnumpy(pla_results["filters"])
             P_Q, P_V, P_W = P
+    if has_precomputed and rand_number_check == 0 and _inversion_c.HAS_C_CPU_STAGE:
+        R_final, N_final, bounds, R_108, N_108, tau_final, freq_final = (
+            _inversion_c.process_cpu_stage_c(
+                freq_m,
+                fb,
+                fb_err,
+                P_max,
+                bg_noise,
+                peak_3bin,
+                vacuum_data,
+                IT,
+                T_scan,
+                Q_f,
+                V_f,
+                W_f,
+                ENDPOINT_CUSUM_K,
+                ENDPOINT_CUSUM_H,
+                ENDPOINT_SNR_THRESHOLD,
+                ENDPOINT_CONSECUTIVE_BELOW,
+            )
+        )
+        return {
+            "final": {
+                "R": R_final,
+                "ne": N_final,
+                "tau": tau_final,
+                "freq": freq_final,
+                "IT": IT,
+            },
+            "processed_data": {
+                "R": R_108,
+                "ne": N_108,
+                "indx": bounds,
+            },
+            "time_point": time_point,
+        }
     fb_pla_Q, fb_pla_V, fb_pla_W = fb
     fb_err_Q, fb_err_V, fb_err_W = fb_err
     fq_Q, fq_V, fq_W = freq_m
