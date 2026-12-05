@@ -1,6 +1,5 @@
 import os
-import matplotlib
-matplotlib.use('TkAgg')
+
 import matplotlib.colors as mcolors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
@@ -18,7 +17,7 @@ def _asnumpy(value):
         return value.get()
     return np.asarray(value)
 
-def plot_iq_data(time_iq, q_data, v_data, w_data):
+def plot_iq_data(time_iq, q_data, v_data, w_data, *, show=True):
     """Plot Q, V, and W complex IQ time traces in a 3-by-1 layout."""
     plt.rcParams.update({
         'font.size': 8,
@@ -60,10 +59,11 @@ def plot_iq_data(time_iq, q_data, v_data, w_data):
     fig.supylabel('I/Q Signal (a.u.)', fontsize=8)
     plt.tight_layout()
     fig.subplots_adjust(hspace=0)
-    plt.show()
+    if show:
+        plt.show()
     return fig, axes
 
-def plot_spectrogram(f, power, savepath=None, filename=None):
+def plot_spectrogram(f, power, savepath=None, filename=None, *, show=True):
     """Plot power spectral density for the Q, V, and W bands."""
     plt.rcParams.update({
         'font.size': 8,
@@ -118,7 +118,8 @@ def plot_spectrogram(f, power, savepath=None, filename=None):
     if savepath is not None and filename is not None:
         os.makedirs(savepath, exist_ok=True)
         plt.savefig(os.path.join(savepath, filename), format='png', bbox_inches='tight', dpi=300)
-    plt.show()
+    if show:
+        plt.show()
     return fig, axes
 
 def plot_strategy_comparison(
@@ -126,6 +127,7 @@ def plot_strategy_comparison(
     fq_q, power_q, fb_q, fb_q_err,
     fq_v, power_v, fb_v, fb_v_err,
     fq_w, power_w, fb_w, fb_w_err,
+    *, show=True,
 ):
     """Compare two screening strategies and the final result in a 1-by-3 layout."""
     plt.rcParams.update({
@@ -160,7 +162,7 @@ def plot_strategy_comparison(
     strategy_indices = [ind1, ind2, ind_w]
     for i, axis in enumerate(axes):
         axis.imshow(
-            np.log(power_w_safe),
+            np.log(power_w_safe.T),
             extent=[fq_w[0], fq_w[-1], f[0], f[-1]],
             aspect='auto',
             origin='lower',
@@ -193,7 +195,8 @@ def plot_strategy_comparison(
     fig.supylabel('Beat Frequency (MHz)', fontsize=8, x=0.03)
     plt.tight_layout()
     fig.subplots_adjust(wspace=0.05, bottom=0.15, left=0.1, right=0.98, top=0.95)
-    plt.show()
+    if show:
+        plt.show()
     return fig, axes
 
 def plot_all_bands(
@@ -294,6 +297,7 @@ def plot_density_profile(
     time_point,
     savepath=None,
     filename=None,
+    *, show=True,
 ):
     """Plot the reconstructed radial electron-density profile."""
     plt.rcParams.update({
@@ -320,5 +324,6 @@ def plot_density_profile(
     if savepath is not None and filename is not None:
         os.makedirs(savepath, exist_ok=True)
         plt.savefig(os.path.join(savepath, filename), format='png', bbox_inches='tight', dpi=300)
-    plt.show()
+    if show:
+        plt.show()
     return fig, axis

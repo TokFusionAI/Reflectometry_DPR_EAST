@@ -21,7 +21,7 @@ For one EAST discharge and one requested time point, the package:
 1. reads either an eight-channel binary acquisition segment or a preprocessed Q/V/W HDF5 sample;
 2. aligns raw frequency sweeps using the trigger channel, or accepts five already aligned sweeps;
 3. constructs or loads complex Q-, V-, and W-band I/Q signals;
-4. performs batched sliding-window spectral estimation with PyTorch;
+4. performs batched sliding-window spectral estimation on the selected CPU or CUDA device;
 5. extracts beat frequency and spectral-width uncertainty using a weighted centroid;
 6. subtracts vacuum references and converts beat frequency to group delay;
 7. automatically selects a valid frequency interval using error-CUSUM and SNR criteria;
@@ -65,7 +65,7 @@ Trigger alignment and five-sweep extraction   │
         │                                      │
         └──────────────────┬───────────────────┘
                            ▼
-GPU-capable PyTorch processing
+Spectral processing on CPU or CUDA
   ├─ 128-sample frequency windows
   ├─ 64-sample step (50% overlap)
   ├─ five sweeps arranged as a 5 × 128 sample window
@@ -79,7 +79,7 @@ CPU processing
   ├─ W-band start screening against V-tail fb/fb_err continuity
   ├─ IT-dependent zero-density boundary with PCHIP group-delay extrapolation
   ├─ robust one-sided error-CUSUM endpoint e1
-  ├─ fixed-threshold sub-band SNR endpoint e2 without shallow-dip recovery
+  ├─ fixed-threshold sub-band SNR endpoint e2 (shallow-dip recovery in Python screening)
   ├─ conservative min(e1, e2), with a guarded SNR-supported extension to e2
   └─ recursive physics-based X-mode inversion
         │
@@ -89,28 +89,37 @@ Radial electron-density profile R–ne
 
 ### Current optimized reconstruction parameters
 
-| Parameter                   |                                            Value | Meaning                                                                                                                                   |
-| --------------------------- | -----------------------------------------------: | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Reflectometer bands         |                                          Q, V, W | Combined probing range of approximately 33–110 GHz                                                                                       |
-| Sampling rate               |                                         62.5 MHz | Raw I/Q digitization rate                                                                                                                 |
-| Sweep period                |                                           50 μs | VCO sweep repetition period                                                                                                               |
-| Effective sweep             |                                           40 μs | Samples used from each sweep                                                                                                              |
-| Sweeps per profile          |                                                5 | Multi-period spectral estimate                                                                                                            |
-| Frequency-window length     |                                      128 samples | Sliding window along each sweep                                                                                                           |
-| Window step                 |                                       64 samples | 50% overlap                                                                                                                               |
-| Welch frame / FFT length    |                                      256 samples | Spectral estimation frame                                                                                                                 |
-| Spectral filters            | Q `(-2, 15)`, V `(0, 15)`, W `(0, 35)` MHz | Beat-frequency passbands                                                                                                                  |
-| Spectral threshold          |                                     `Pmax / e` | Bins retained for the weighted centroid                                                                                                   |
-| W-band start continuity     |  `3σ`, capped at 1.0 MHz; `fb_err ≤ 2 MHz` | Requires two consecutive valid windows among the first 10; falls back to the first error-valid window and skips at most 6 leading windows |
-| CUSUM parameters            |                           `k = 14`, `h = 12` | One-sided error-CUSUM with a robust sliding median/MAD anchor                                                                             |
-| SNR noise estimate          |                       10% two-sided trimmed mean | Cross-band background below the Gaussian 95% peak-power boundary                                                                          |
-| SNR threshold               |                                         `10.0` | Fixed linear threshold for endpoint e2                                                                                                    |
-| Consecutive low-SNR windows |                                                2 | Persistent-degradation criterion                                                                                                          |
-| Shallow-dip recovery        |                                         Disabled | Low-SNR runs remain terminal during endpoint screening                                                                                    |
-| Final endpoint              |                       `min(e1, e2)` by default | Extends to e2 only when `e2 - e1 > 2` and SNR at e2 exceeds 10                                                                          |
-| Zero-density radius         |                                           2.37 m | IT-dependent cyclotron-frequency boundary and inversion initialization                                                                    |
+| Parameter                   |                                            Value | Meaning                                                                                                                                                                           |
+| --------------------------- | -----------------------------------------------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reflectometer bands         |                                          Q, V, W | Combined probing range of approximately 33–110 GHz                                                                                                                               |
+| Sampling rate               |                                         62.5 MHz | Raw I/Q digitization rate                                                                                                                                                         |
+| Sweep period                |                                           50 μs | VCO sweep repetition period                                                                                                                                                       |
+| Effective sweep             |                                           40 μs | Samples used from each sweep                                                                                                                                                      |
+| Sweeps per profile          |                                                5 | Multi-period spectral estimate                                                                                                                                                    |
+| Frequency-window length     |                                      128 samples | Sliding window along each sweep                                                                                                                                                   |
+| Window step                 |                                       64 samples | 50% overlap                                                                                                                                                                       |
+| Welch frame / FFT length    |                                      256 samples | Spectral estimation frame                                                                                                                                                         |
+| Spectral filters            | Q `(-2, 15)`, V `(0, 15)`, W `(0, 35)` MHz | Beat-frequency passbands                                                                                                                                                          |
+| Spectral threshold          |                                     `Pmax / e` | Bins retained for the weighted centroid                                                                                                                                           |
+| W-band start continuity     |  `3σ`, capped at 1.0 MHz; `fb_err ≤ 2 MHz` | Requires two consecutive valid windows among the first 10; falls back to the first error-valid window and skips at most 6 leading windows                                         |
+| CUSUM parameters            |                           `k = 14`, `h = 12` | One-sided error-CUSUM with a robust sliding median/MAD anchor                                                                                                                     |
+| SNR noise estimate          |                       10% two-sided trimmed mean | Cross-band background below the Gaussian 95% peak-power boundary                                                                                                                  |
+| SNR threshold               |                                         `10.0` | Fixed linear threshold for endpoint e2                                                                                                                                            |
+| Consecutive low-SNR windows |                                                2 | Persistent-degradation criterion                                                                                                                                                  |
+| Shallow-dip recovery        |                            Python screening only | A low-SNR run is skipped if all its windows have SNR ≥ 7.5 and at least 3 consecutive windows reach SNR ≥ 10 within the next 5; native C screening does not apply this recovery |
+| Final endpoint              |                       `min(e1, e2)` by default | Extends to e2 only when `e2 - e1 > 2` and SNR at e2 exceeds 10                                                                                                                  |
+| Zero-density radius         |                                           2.37 m | IT-dependent cyclotron-frequency boundary and inversion initialization                                                                                                            |
 
 The path and numerical defaults are defined in [`src/east_profile_recon/config.py`](src/east_profile_recon/config.py).
+
+### Execution backends
+
+| Device   | Preferred path when compatible                                             | Fallback                                                                                                                       |
+| -------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `cpu`  | Optional compiled C backend for spectral processing and inversion          | PyTorch spectral processing on the CPU, followed by CPU screening and inversion                                                |
+| `cuda` | Optional compiled CUDA spectral backend with C CPU screening and inversion | PyTorch CUDA Graph when available, otherwise regular PyTorch CUDA spectral processing, followed by CPU screening and inversion |
+
+The PyTorch paths can use the C CPU stage if its library is loaded. Native sources are included, but native libraries are not compiled during normal installation and a compiler is not required for PyTorch execution. Record the actual backend when comparing results or timing: the Python and native C screening paths differ in shallow-dip handling.
 
 ## Paper-reported results
 
@@ -120,11 +129,13 @@ The values below are reported by the manuscript and are **not automatically repr
 
 The evaluation targets are density profiles produced by the established offline EAST DPR reconstruction workflow. Numerical X-mode inversion is followed by interpolation onto a common radial grid; these experimentally inverted profiles are used as references.
 
-| EAST discharge | Profiles | Mean-density accuracy |  Profile-wise R² | RMSE (`10^19 m^-3`) |
-| -------------- | -------: | --------------------: | ----------------: | --------------------: |
-| #155039        |    2,000 |      0.9931 ± 0.0053 |  0.9987 ± 0.0018 |      0.0654 ± 0.0401 |
-| #156666        |    2,000 |      0.9926 ± 0.0059 |  0.9991 ± 0.0012 |      0.0239 ± 0.0153 |
-| #158837        |    2,000 |      0.9923 ± 0.0066 | 0.9994 ± 0.0020  |      0.0121 ± 0.0107 |
+Metrics are reported as mean ± standard deviation (μ ± σ).
+
+| EAST discharge | Profiles | Mean-density accuracy | Profile accuracy | Profile-wise R² | RMSE (`10^19 m^-3`) |
+| -------------- | -------: | --------------------: | ---------------: | ---------------: | --------------------: |
+| #155039        |    2,000 |      0.9922 ± 0.0139 | 0.9889 ± 0.0144 | 0.9977 ± 0.0223 |      0.0702 ± 0.0779 |
+| #156666        |    2,000 |      0.9925 ± 0.0059 | 0.9908 ± 0.0055 | 0.9991 ± 0.0012 |      0.0240 ± 0.0153 |
+| #158837        |    2,000 |      0.9923 ± 0.0065 | 0.9908 ± 0.0061 | 0.9995 ± 0.0010 |      0.0119 ± 0.0087 |
 
 For the independent endpoint-screening test, the conservative `min(e1, e2)` rule agreed with manual annotations within two frequency windows for **95.83%** of 120 samples from 40 previously unseen discharges.
 
@@ -134,24 +145,20 @@ For the Type-I ELM interval of EAST #155039 (`5.56–5.96 s`, 800 valid profiles
 - 99.26% average mean-density accuracy; and
 - average profile-wise `R² = 0.9984`.
 
-The AI comparison for EAST #155039 uses the original authors' R–`ne` predictions and the same interpolation rule as the proposed method and reference profiles.
+The AI comparison for EAST #155039 uses the original authors' R–`ne` predictions.
 
-### Timing boundary
+### Single-profile reconstruction latency
 
-The reported **approximately 3.5 ms** value is the time for core reconstruction from an already prepared five-period I/Q input to the output density profile. It does **not** include all engineering latency from acquisition, transmission, storage, or control-system communication.
+The manuscript compares four reconstruction paths for one profile (`B = 1`) using prepared Q/V/W I/Q data from EAST #156666 at 3.0 s. The offline benchmark ran on Linux with an NVIDIA GeForce RTX 5090 D v2 and PyTorch 2.8.0 with CUDA 12.8. Each path was measured 50 times after five warm-up runs; the OpenMP path used 16 threads.
 
-On the paper's offline platform (AMD Ryzen 7 9700X, NVIDIA RTX 5060 Ti, Windows 11, PyTorch 2.8.0 with CUDA 12.8), the median single-profile timing after two warm-up runs was:
+| Execution path                       | Median latency (ms) | IQR (ms) |  Speedup |
+| ------------------------------------ | ------------------: | -------: | -------: |
+| PyTorch eager baseline               |               2.498 |    0.028 |  1.000× |
+| CUDA Graph with packed C CPU stage   |               0.234 |    0.003 | 10.687× |
+| Fused CUDA with C CPU stage          |               0.144 |    0.004 | 17.334× |
+| Fused OpenMP C CPU-only (16 threads) |               0.154 |    0.002 | 16.183× |
 
-| Stage                               |              Median |       IQR |
-| ----------------------------------- | ------------------: | --------: |
-| Five-period I/Q extraction          |           0.464 ms | 0.019 ms |
-| Host-to-device transfer             |           0.153 ms |  0.008 ms |
-| GPU-side computation                |            0.911 ms | 0.079 ms |
-| Device-to-host transfer             |            0.190 ms |  0.017 ms |
-| CPU-side computation                |           2.163 ms | 0.110 ms |
-| **Core reconstruction total** | **3.417 ms** |        — |
-
-The paper reports an 14.39× speedup over the traditional CPU-serial implementation for one profile and approximately 20× for large batches. These values are hardware-, software-, data-, and benchmark-protocol-dependent.
+Speedups are relative to the PyTorch eager baseline, which uses CUDA spectral processing and Python CPU screening and inversion. The comparison measures reconstruction from prepared I/Q data to the density profile, including transfers required by each path. It excludes raw I/Q loading and extraction, runner construction for the fused paths, file output, plotting, and acquisition or control-system latency. Fused CUDA had the lowest median for this single-profile workload; the CPU-only OpenMP path was close behind.
 
 ## Repository layout
 
@@ -174,6 +181,11 @@ The paper reports an 14.39× speedup over the traditional CPU-serial implementat
         ├── __init__.py             Explicit, lazy package-level exports
         ├── config.py               Paths and numerical defaults
         ├── core.py                 Spectral processing, screening, inversion
+        ├── _inversion_c.py         Optional C backend loader
+        ├── _spectral_cuda.py       Optional CUDA backend loader
+        ├── _inversion.c            Native CPU implementation
+        ├── _spectral_cuda.cu       Native CUDA spectral implementation
+        ├── _cpu_stage_impl.h       Shared native CPU screening and inversion
         ├── evaluation.py           Profile metrics, exports, plots, and CLI
         ├── plotting.py             Reconstruction diagnostic plots
         ├── profile_recon.py        Module entry-point wrapper
@@ -216,22 +228,16 @@ Basic import:
 import east_profile_recon
 ```
 
-> [!NOTE]
-> The reconstruction plotting module selects the Matplotlib `TkAgg` backend during import, so a Tk-capable environment may be required for reconstruction even when figures are not displayed. Package exports are lazy: importing `east_profile_recon.data` for HDF5 loading does not import PyTorch or Matplotlib. See [Known limitations](#known-limitations).
+In a source checkout or editable install, the paths in [`src/east_profile_recon/config.py`](src/east_profile_recon/config.py) resolve relative to the repository, not the working directory:
 
-## Configuration and paths
+| Setting                      | Default path                        | Purpose                                                                            |
+| ---------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `DEFAULT_QVW_DATA_PATH`    | `examples/data/data_151858_5s.h5` | Plasma input when no input source is specified                                     |
+| `DEFAULT_VACUUM_DATA_PATH` | `examples/data/vacuum_data.h5`    | Vacuum beat-frequency reference                                                    |
+| `DEFAULT_OUTPUT_ROOT`      | `examples/outputs`                | MATLAB output and optional diagnostic PNGs                                         |
+| `DEFAULT_IT_PATH`          | `examples/data/IT.mat`            | Optional lookup for `get_IT`; this file is not bundled or needed for the example |
 
-The defaults in [`src/east_profile_recon/config.py`](src/east_profile_recon/config.py) remain available for backward compatibility:
-
-| Setting                      | Purpose                               |
-| ---------------------------- | ------------------------------------- |
-| `DEFAULT_DATA_ROOT`        | Root containing `{shot}/Q_V_W.bin`  |
-| `DEFAULT_VACUUM_DATA_PATH` | Vacuum beat-frequency HDF5 file       |
-| `DEFAULT_IT_PATH`          | Optional shot-to-IT lookup MAT file   |
-| `DEFAULT_QVW_DATA_PATH`    | Optional preprocessed Q/V/W HDF5 file |
-| `DEFAULT_OUTPUT_ROOT`      | MATLAB output root                    |
-
-Editing these defaults is no longer required. The raw-data root, a direct raw I/Q file, a preprocessed Q/V/W HDF5 file, vacuum-reference file, output root, and computation device can be supplied through either the Python API or command-line options. A supplied `qvw_path`/`--qvw-file` bypasses raw extraction; `iq_file` and `qvw_path` are mutually exclusive.
+Pass explicit paths through the Python API or CLI to use other data. `qvw_path`/`--qvw-file` bypasses raw extraction and is mutually exclusive with `iq_file`/`--iq-file`. Raw input is used only when explicitly requested with `data_root`/`--data-root` or `iq_file`/`--iq-file`. A wheel installation does not include the example HDF5 files; use a source checkout for the defaults or provide explicit input and output paths.
 
 ## Input data
 
@@ -240,7 +246,7 @@ Editing these defaults is no longer required. The raw-data root, a direct raw I/
 Expected path:
 
 ```text
-{DEFAULT_DATA_ROOT}/{shot}/Q_V_W.bin
+{data_root}/{shot}/Q_V_W.bin
 ```
 
 The current loader interprets the file as interleaved eight-channel `int16` samples:
@@ -305,31 +311,22 @@ time_ms, q_data, v_data, w_data = load_QVWdata(
 )
 ```
 
-This loader bypasses raw-binary extraction and trigger alignment. Pass the file through `qvw_path` in the Python API or `--qvw-file` on the CLI to run the downstream spectral processing and inversion directly from these five sweeps.
+The default reconstruction reads this file and bypasses raw-binary extraction and trigger alignment. To use a different preprocessed file, pass it through `qvw_path` in the Python API or `--qvw-file` on the CLI.
 
 ## Quick start
 
 ### Python API
 
-The bundled example can be reconstructed without a separate raw `Q_V_W.bin` file:
+From an editable install, run the bundled HDF5 example using the same defaults as the CLI:
 
 ```python
 from east_profile_recon.core import run_single_timepoint
 
-output_file = run_single_timepoint(
-    shot=151858,
-    IT=10735,
-    time_point=5.0,
-    qvw_path="examples/data/data_151858_5s.h5",
-    vacuum_path="examples/data/vacuum_data.h5",
-    output_root="outputs",
-    device=None,          # CUDA if available; otherwise CPU
-)
-
+output_file = run_single_timepoint()
 print(output_file)
 ```
 
-For a complete raw discharge, supply either `data_root` or a direct `iq_file` instead of `qvw_path`.
+Use `qvw_path` for another preprocessed HDF5 file, or supply `data_root` or a direct `iq_file` for raw data. Set `plot=True` to save the diagnostic figures.
 
 ### Bundled examples
 
@@ -355,18 +352,15 @@ After installation, inspect all options with:
 east-profile-recon --help
 ```
 
-Run the bundled preprocessed example:
+With an editable install from the repository, run the bundled HDF5 example without input arguments:
 
 ```bash
-east-profile-recon \
-  --shot 151858 \
-  --it 10735 \
-  --time 5.0 \
-  --qvw-file "examples/data/data_151858_5s.h5" \
-  --vacuum-file "examples/data/vacuum_data.h5" \
-  --output-root "outputs" \
-  --device auto
+east-profile-recon
 ```
+
+The defaults are EAST #151858, `IT = 10735`, and `t = 5.0 s`. The command reads `examples/data/data_151858_5s.h5` and `examples/data/vacuum_data.h5` and saves the result under `examples/outputs`. For another shot or time, specify the corresponding input with `--qvw-file`, `--data-root`, or `--iq-file`.
+
+By default, the command saves only the MAT file and can use the optimized reconstruction backends. Add `--plot` to save four diagnostic PNGs beside the MAT file: I/Q traces, the spectrogram, the W-band endpoint strategy comparison, and the electron-density profile. Plotting runs PyTorch spectral analysis on the selected device and Python screening on the CPU to retain the intermediate data. No plot windows are opened.
 
 For complete raw data, use the conventional `{data-root}/{shot}/Q_V_W.bin` layout:
 
@@ -391,7 +385,7 @@ python -m east_profile_recon.profile_recon --help
 
 Available device values are `auto`, `cpu`, and `cuda`. `auto` selects CUDA when `torch.cuda.is_available()` is true and otherwise uses the CPU. Requesting `cuda` when CUDA is unavailable raises an explicit error.
 
-The CLI defaults to EAST #151858, `IT = 10735`, and `t = 5.0 s`. Machine-specific raw-data, vacuum, and output path defaults remain available from `config.py`, but explicit paths are recommended for portable and reproducible runs.
+To check the full HDF5-to-MAT flow without a GPU, run `east-profile-recon --device cpu --no-plot`. The bundled sample was verified with PyTorch on CPU and CUDA: each run produced a MAT file with 60 finite `R`/`Ne` pairs and no PNGs. This check does not validate the optional compiled backends or reproduce the manuscript results.
 
 ## Output
 
@@ -409,7 +403,7 @@ The MATLAB file is written to:
 | `R`    | Reconstructed major-radius coordinates in metres           |
 | `Ne`   | Electron density in units of `10^19 m^-3`                |
 
-`run_single_timepoint` returns the generated file path.
+`run_single_timepoint` returns the MAT file path. With `--plot` (or `plot=True` in Python), the same directory also contains files with the MAT file stem followed by `_iq.png`, `_spectrogram.png`, `_strategy_comparison.png`, and `_density_profile.png`.
 
 For in-memory inspection, `main_worker` returns a nested dictionary containing the final profile, processed 108-position arrays, and extracted Q/V/W I/Q data. It accepts the same `data_root`, `iq_file`, `qvw_path`, `vacuum_path`, and `device` controls as `run_single_timepoint`; its automatic device selection also falls back to the CPU when CUDA is unavailable.
 
@@ -452,7 +446,8 @@ For reference density `n_i`, candidate density `n̂_i`, and valid radial samples
 
 | Metric                  | Definition                                                                                                 |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Mean-density accuracy   | $1 - \frac{\lvert \operatorname{mean}(\hat{n}) - \operatorname{mean}(n) \rvert}{\operatorname{mean}(n)}$ |
+| Mean-density accuracy ($A_{\mathrm{mean}}$) | $1 - \frac{\lvert \operatorname{mean}(\hat{n}) - \operatorname{mean}(n) \rvert}{\operatorname{mean}(n)}$ |
+| Profile accuracy ($A_{\mathrm{profile}}$) | $1 - \mathrm{NIAE}$, using trapezoidal integration over the valid radial samples |
 | Profile-wise R²        | $1 - \frac{\sum_i (\hat{n}_i - n_i)^2}{\sum_i (n_i - \operatorname{mean}(n))^2}$                         |
 | RMSE                    | $\sqrt{\frac{1}{N}\sum_i (\hat{n}_i - n_i)^2}$, in the same density unit as `ne_fit`                   |
 | Mean relative error     | $\frac{1}{N}\sum_i \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}$                                            |
@@ -460,7 +455,7 @@ For reference density `n_i`, candidate density `n̂_i`, and valid radial samples
 | Maximum relative error  | $\max_i \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}$                                                       |
 | Mean pointwise accuracy | $\frac{1}{N}\sum_i \left(1 - \frac{\lvert \hat{n}_i - n_i \rvert}{n_i}\right)$                           |
 
-Accuracy values are not clipped to `[0, 1]`; a strongly inaccurate candidate can therefore produce a negative accuracy. R² is recorded as `NaN` when the reference profile is effectively constant.
+Profile accuracy normalizes the integrated absolute error by the integrated reference density; it is not the average of the individual point accuracies. Accuracy values are not clipped to `[0, 1]`; a strongly inaccurate candidate can therefore produce a negative accuracy. R² is recorded as `NaN` when the reference profile is effectively constant.
 
 ### Evaluation CLI
 
@@ -491,7 +486,7 @@ east-profile-evaluate \
 
 `--time-start` and `--time-interval` map record indices to plot times. Repeat `--event-time` to add event markers. Use `--no-plots` for data-only output or `--show` to display the generated figures after saving them.
 
-Each run prints the primary metric summary and writes:
+Each run prints the mean and sample standard deviation of $A_{\mathrm{mean}}$, $A_{\mathrm{profile}}$, R², and RMSE. The JSON summary and NPZ arrays both include `profile_accuracy`. The output files are:
 
 | File                           | Contents                                                                         |
 | ------------------------------ | -------------------------------------------------------------------------------- |
@@ -572,7 +567,7 @@ Use `evaluate_profile_series` directly when the two structure arrays are already
 - `plot_all_bands`
 - `plot_density_profile`
 
-These functions are intended for interactive diagnostics. The current implementation uses `TkAgg` and calls `plt.show()`.
+The four functions used by the CLI plots accept `show=False` for noninteractive use and return the Matplotlib figure and axes. Direct calls display figures by default. `plot_all_bands` is a separate interactive helper, not part of `--plot`.
 
 ## Reproducibility checklist
 
@@ -596,15 +591,15 @@ The EAST data used in the manuscript belong to the EAST team and may be requeste
 ## Known limitations
 
 - Only one five-sweep plasma sample and one vacuum-reference file are included; full raw discharges, paper evaluation datasets, and expected-output fixtures are not distributed.
-- Default paths in `config.py` remain machine-specific; portable runs should pass explicit API or CLI paths.
+- The default HDF5 input and vacuum reference are the bundled example, not calibrations for arbitrary discharges; use matching explicit paths for other data.
 - The reconstruction CLI covers one time point per invocation and does not yet support batch manifests or external configuration files.
 - Evaluation operates on completed profile series; it does not run or schedule batch reconstruction.
 - The MAT-file evaluator expects `nwidth`/`R_fit`/`ne_fit` structure arrays readable by `scipy.io.loadmat`; MATLAB v7.3 HDF5 files and arbitrary schemas require conversion or a custom loader.
 - There is no automated test suite, continuous integration, or locked reproduction environment.
 - HDF5 dataset presence and basic shape consistency are validated, but raw binary size, trigger position, finite values, calibration provenance, and frequency monotonicity are not comprehensively checked before numerical processing.
-- Reconstruction plotting still selects the interactive `TkAgg` backend when the plotting module is imported; data-only imports now remain independent of Matplotlib and PyTorch.
+- Native C and CUDA acceleration requires compatible compiled libraries. The bundled-example check described above covers the PyTorch paths only.
 - The endpoint and frequency-mask parameters were calibrated for the EAST DPR configuration and require validation or recalibration for other hardware, sweep ranges, or noise conditions.
-- The reported 3.5 ms timing covers core computation only, not complete closed-loop latency.
+- The reported single-profile timings cover reconstruction from prepared I/Q data, not complete closed-loop latency; they depend on the hardware and benchmark protocol.
 - Severe turbulence or spectral degradation can cause premature endpoint selection; the current public output does not include a calibrated confidence/validity flag.
 
 Before using this code for quantitative scientific conclusions, validate the numerical pipeline with known synthetic signals and representative benchmark profiles from the target diagnostic configuration.

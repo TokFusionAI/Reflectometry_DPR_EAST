@@ -26,3 +26,6 @@ license-files = ["LICENSE"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+east_profile_recon = ["_inversion.c", "_spectral_cuda.cu", "_cpu_stage_impl.h"]

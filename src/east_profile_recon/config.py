@@ -1,12 +1,16 @@
 from pathlib import Path
 
-DEFAULT_IT_PATH = "D:/workspace/data/IT.mat"
-DEFAULT_DATA_ROOT = "D:/data/refl_data/IQ_data"
-DEFAULT_VACUUM_DATA_PATH = "D:/workspace/data/vacuum_data/vacuum_data_2025.h5"
-DEFAULT_QVW_DATA_PATH = "D:/workspace/data/QVWdata.h5"
-DEFAULT_VACUUM_OUTPUT_DIR = "D:/workspace/data/vacuum_data"
-DEFAULT_OUTPUT_ROOT = "D:/workspace/data/output"
-DEFAULT_PLOT_OUTPUT_ROOT = "D:/workspace/data/plot"
+_EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "examples"
+_EXAMPLE_DATA_DIR = _EXAMPLES_DIR / "data"
+_EXAMPLE_OUTPUT_DIR = _EXAMPLES_DIR / "outputs"
+
+DEFAULT_IT_PATH = str(_EXAMPLE_DATA_DIR / "IT.mat")
+DEFAULT_DATA_ROOT = str(_EXAMPLE_DATA_DIR)
+DEFAULT_VACUUM_DATA_PATH = str(_EXAMPLE_DATA_DIR / "vacuum_data.h5")
+DEFAULT_QVW_DATA_PATH = str(_EXAMPLE_DATA_DIR / "data_151858_5s.h5")
+DEFAULT_VACUUM_OUTPUT_DIR = str(_EXAMPLE_OUTPUT_DIR / "vacuum_data")
+DEFAULT_OUTPUT_ROOT = str(_EXAMPLE_OUTPUT_DIR)
+DEFAULT_PLOT_OUTPUT_ROOT = str(_EXAMPLE_OUTPUT_DIR / "plot")
 
 TIME_DELAY = 17.4e-3
 T_SCAN = 40e-6

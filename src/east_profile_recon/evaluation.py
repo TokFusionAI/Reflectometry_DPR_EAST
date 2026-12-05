@@ -27,9 +27,14 @@ class EvaluationResult:
     processed_frames: int
     skipped_frames: dict
 
+    @property
+    def profile_accuracy(self):
+        return 1.0 - self.normalized_integrated_absolute_error
+
     def metric_arrays(self):
         return {
             "mean_density_accuracy": self.mean_density_accuracy,
+            "profile_accuracy": self.profile_accuracy,
             "r2": self.r2,
             "rmse": self.rmse,
             "mean_relative_error": self.mean_relative_error,
@@ -624,7 +629,7 @@ def print_evaluation_summary(result):
         f"processed={summary['processed_frames']}"
     )
     print("========== Primary metrics (mean ± sample std) ==========")
-    for name in ("mean_density_accuracy", "r2", "rmse"):
+    for name in ("mean_density_accuracy", "profile_accuracy", "r2", "rmse"):
         values = metrics[name]
         if values["mean"] is None:
             print(f"{name}: no valid values")
