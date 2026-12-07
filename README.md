@@ -165,7 +165,7 @@ Speedups are relative to the PyTorch eager baseline, which uses CUDA spectral pr
 ```text
 .
 ├── .gitignore
-├── LICENSE                         MIT License
+├── LICENSE                         Research and Academic Use License v1.0
 ├── README.md
 ├── pyproject.toml                  Build metadata and console entry points
 ├── requirements.txt               Minimum runtime dependencies
@@ -621,4 +621,6 @@ Suggested temporary BibTeX:
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+This project is licensed under the Research and Academic Use License v1.0 (personal, educational, and non-commercial academic research use only). See [LICENSE](LICENSE) for full terms.
+
+Commercial use of the software, derivative works, or outputs requires prior written permission under a separate commercial license, and external contributions require a Contributor License Agreement (CLA). Contact: `chenguang.wan at ipp.ac.cn`.
